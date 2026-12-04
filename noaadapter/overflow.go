@@ -46,7 +46,11 @@ func (o *overflowState) armedFloor() int {
 	return int(float64(o.learnedWindow) * 0.95)
 }
 
-// learn records a window size parsed from an error message.
+// learn records a window size parsed from an error message. The caller is
+// Compactor.IsOverflow: it is the only method that sees the provider's error,
+// so it is where the real window is mined from. Without that caller arm() can
+// only fall back to the CONFIGURED limit — the number the provider just
+// rejected.
 func (o *overflowState) learn(window int) {
 	if window <= 0 {
 		return

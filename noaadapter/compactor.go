@@ -37,8 +37,20 @@ func (c *Compactor) View(_ context.Context, msgs []llm.Message) []llm.Message {
 // IsOverflow reports whether err is a context-overflow rejection. The built-in
 // compaction already recognises every provider's phrasing, so the detection is
 // borrowed rather than duplicated.
+//
+// The rejection also names the provider's real window, which is often smaller
+// than the configured one, and this is the only place the error is available —
+// Reactive receives just the message array. So the figure is mined here and
+// remembered: arming the valve then builds the next view to the window the
+// provider actually enforces instead of to the one it just rejected.
 func (c *Compactor) IsOverflow(err error) bool {
-	return compaction.New(compaction.Config{}, nil).IsOverflow(err)
+	if err == nil || !compaction.New(compaction.Config{}, nil).IsOverflow(err) {
+		return false
+	}
+	if w := ParseOverflowWindow(err.Error()); w > 0 {
+		c.overflow.learn(w)
+	}
+	return true
 }
 
 // Reactive recovers from a prompt-too-long error.
