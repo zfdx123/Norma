@@ -27,12 +27,26 @@ type NudgeConfig struct {
 	EmergencyThresholdPct float64
 
 	// GrowthRatio/Floor/Cap derive the adaptive growth unit from the window.
+	// The clamp band must have width, or GrowthRatio cannot affect the result
+	// and the pacing silently becomes a constant — which is what turned the
+	// "adaptive" growth into 50000 tokens for a 40K window as well as a 400K
+	// one (50K, 50K for floor and cap). Floor and cap only bound the extremes:
+	// with the defaults the ratio binds from 25K to 125K, the cap above it, and
+	// the floor below.
 	GrowthRatio float64
 	GrowthFloor int
 	GrowthCap   int
 
 	// MinGrowthFloor and MinGrowthRatio derive the cadence gate: how much the
 	// context must grow before another nudge is warranted.
+	//
+	// The gate is what suppression release waits for (NudgeGrowthFloor), and
+	// suppression engages inside the pressure band, so the gate must be small
+	// relative to the window. At 45% of a growth unit that is itself 40% of the
+	// window it comes out at 18% — comfortably inside the room the pressure
+	// band leaves before overflow — and smaller wherever the cap binds. An
+	// absolute floor sized for a 200K window (20K, half a 40K window) is not,
+	// because suppression could then never lift before the context filled.
 	MinGrowthFloor int
 	MinGrowthRatio float64
 
@@ -99,10 +113,10 @@ func DefaultConfig(modelContextLimit int) Config {
 			MaxContextLimitPct:    0.75,
 			MinContextLimitPct:    0.45,
 			EmergencyThresholdPct: 0.95,
-			GrowthRatio:           0.05,
-			GrowthFloor:           50_000,
+			GrowthRatio:           0.4,
+			GrowthFloor:           10_000,
 			GrowthCap:             50_000,
-			MinGrowthFloor:        20_000,
+			MinGrowthFloor:        5_000,
 			MinGrowthRatio:        0.45,
 			Tier2GrowthMultiplier: 1.5,
 		},
