@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -368,7 +369,15 @@ func mustFetch(t *testing.T, raw []byte) string {
 // subprocess environment (and overrides inherited values).
 func TestBashEnvInjection(t *testing.T) {
 	t.Setenv("HTTP_PROXY", "inherited-should-be-overridden")
-	raw, _ := json.Marshal(map[string]any{"command": "echo proxy=$HTTP_PROXY ca=$SSL_CERT_FILE"})
+	// The shell dialect differs by platform: tool.shellCmd uses PowerShell on
+	// Windows, where environment variables are read as $env:NAME — a POSIX
+	// $NAME expansion there silently yields an empty string and makes this
+	// assertion fail for the wrong reason.
+	command := "echo proxy=$HTTP_PROXY ca=$SSL_CERT_FILE"
+	if runtime.GOOS == "windows" {
+		command = "echo proxy=$env:HTTP_PROXY ca=$env:SSL_CERT_FILE"
+	}
+	raw, _ := json.Marshal(map[string]any{"command": command})
 	tc := &ToolContext{Env: []string{
 		"HTTP_PROXY=http://127.0.0.1:8080",
 		"SSL_CERT_FILE=/etc/ca.pem",

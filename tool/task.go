@@ -894,11 +894,73 @@ func (m *Manager) Cleanup() {
 	}
 	m.KillAll()
 	m.closeAllSessions()
-	if m.dir != "" {
-		_ = os.RemoveAll(filepath.Dir(m.dir)) // <base>/<sessionID>, not just its tasks/
-	}
 	if m.rootCancel != nil {
 		m.rootCancel()
+	}
+	// Wait for the killed children to be reaped BEFORE removing the directory.
+	// Each child holds its output file open (cmd.Stdout = <dir>/task_N.output) and
+	// only closes it after cmd.Wait returns (see watch). Removing the directory
+	// first loses the race on Windows — RemoveAll fails on the still-open file —
+	// and because the error used to be discarded, the session directory silently
+	// survived every cleanup. That leak is what this wait fixes; the retry below
+	// covers the remaining window between process exit and handle release.
+	m.waitChildrenExit(cleanupWaitLimit)
+	if m.dir != "" {
+		removeDirWithRetry(filepath.Dir(m.dir)) // <base>/<sessionID>, not just its tasks/
+	}
+}
+
+const (
+	// cleanupWaitLimit bounds how long Cleanup waits for killed children to be
+	// reaped. A process that ignores SIGKILL (rare, and typically uninterruptible
+	// sleep) must not hang shutdown forever.
+	cleanupWaitLimit = 2 * time.Second
+	// removeRetryWindow bounds the retry loop that covers Windows' asynchronous
+	// handle release after a process exits.
+	removeRetryWindow = time.Second
+)
+
+// waitChildrenExit blocks until every current task's process has been reaped, or
+// the deadline expires. Tasks are snapshotted first so a concurrently spawning
+// task cannot extend the wait.
+func (m *Manager) waitChildrenExit(limit time.Duration) {
+	m.mu.Lock()
+	tasks := make([]*Task, 0, len(m.tasks))
+	for _, t := range m.tasks {
+		tasks = append(tasks, t)
+	}
+	m.mu.Unlock()
+	if len(tasks) == 0 {
+		return
+	}
+	deadline := time.After(limit)
+	for _, t := range tasks {
+		select {
+		case <-t.done:
+		case <-deadline:
+			return
+		}
+	}
+}
+
+// removeDirWithRetry removes dir, retrying while the host still holds handles.
+//
+// Windows releases a process's file handles asynchronously after exit, so a
+// single RemoveAll right after kill can fail with a sharing violation even though
+// the directory is about to become removable. The last error is returned only for
+// callers that want it; Cleanup ignores it because a later session sweep
+// (CleanStaleSessions) removes whatever is left.
+func removeDirWithRetry(dir string) error {
+	deadline := time.Now().Add(removeRetryWindow)
+	var err error
+	for {
+		if err = os.RemoveAll(dir); err == nil {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return err
+		}
+		time.Sleep(25 * time.Millisecond)
 	}
 }
 
