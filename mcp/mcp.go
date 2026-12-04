@@ -12,9 +12,9 @@ import (
 	"io"
 	"sync"
 
-	"github.com/Autumn-27/norma/llm"
-	"github.com/Autumn-27/norma/permission"
-	"github.com/Autumn-27/norma/tool"
+	"github.com/zfdx123/Norma/llm"
+	"github.com/zfdx123/Norma/permission"
+	"github.com/zfdx123/Norma/tool"
 )
 
 // ToolName builds the three-segment MCP tool name.

@@ -10,7 +10,7 @@ import (
 	"encoding/hex"
 	"fmt"
 
-	"github.com/Autumn-27/norma/noa"
+	"github.com/zfdx123/Norma/noa"
 )
 
 // DeriveMessageID computes a message's stable identity.
