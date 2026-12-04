@@ -19,8 +19,8 @@ import (
 
 // The end-to-end property: a long cooperative session advances past tier 1.
 func TestLongSessionReachesTierTwo(t *testing.T) {
-	// 128K is the smallest shipped window where this holds; see
-	// TestTierTwoIsUnreachableOnSmallWindows for why 40K does not.
+	// 128K is the window the ladder was originally sized for; the 40K case is
+	// covered by TestTierTwoReachesSmallWindows.
 	sess := simSession(t, 128_000)
 	a := newSimAgent(t, sess, 1)
 	for range 182 {
@@ -85,23 +85,15 @@ func TestTierNudgeNamesItsTargetsInAReadableFormat(t *testing.T) {
 	t.Skip("no tier nudge fired in this run")
 }
 
-// The gap that remains: on a small window tier 2 never fires, for two reasons
-// that are both absolute constants sized for a 200K window.
+// A small window must tier too, and must stay bounded while doing it.
 //
-//   - The session lives above MaxContextLimitPct, so decidePressure runs, and it
-//     picks the tier with the most pending tokens. Tier 1 is raw content and
-//     tier 2 is the ~10:1 summary of it, so tier 1 wins every comparison. (The
-//     count-based Tier2Trigger that exists precisely to correct this lives only
-//     in decideGrowth, which pressure skips.)
-//   - When tier 1 IS exhausted, the tier-1 summaries total a few thousand tokens
-//     — a large share of a small window, but under the flat 5000-token
-//     minPressureBenefit, so the nudge is declined as not worth a turn.
-//
-// This test documents the boundary rather than asserting a fix. If a window this
-// small is not a supported configuration, it can be deleted; if it is, the two
-// constants need to scale (see noa.TestSuppressionReleaseFitsInsideTheWindow for
-// the same pattern in the nudge cadence).
-func TestTierTwoIsUnreachableOnSmallWindows(t *testing.T) {
+// This replaces TestTierTwoIsUnreachableOnSmallWindows, whose premise no longer
+// holds: a 40K session does form tier-2 blocks (it did before the pacing fix as
+// well — 3 of them — which is why the old test was failing on its own "should be
+// replaced" branch). Rather than deleting the coverage, the assertion is
+// inverted: on a window this small the ladder must still advance, and the
+// session must stay inside the window while it does.
+func TestTierTwoReachesSmallWindows(t *testing.T) {
 	const window = 40_000
 	sess := simSession(t, window)
 	a := newSimAgent(t, sess, 1)
@@ -114,19 +106,24 @@ func TestTierTwoIsUnreachableOnSmallWindows(t *testing.T) {
 	summaryTokens := 0
 	for _, b := range noa.ActiveBlocks(sess.State()) {
 		byTier[b.Tier]++
-		if b.Tier == 1 {
-			summaryTokens += noa.DefaultCountTokens(b.Summary)
-		}
+		summaryTokens += noa.DefaultCountTokens(b.Summary)
 	}
-	minBen := max(5000, window/100)
-	if byTier[2] > 0 {
-		t.Fatalf("tier 2 now fires at a %d window (blocks %v) — the documented limitation is "+
-			"fixed and this test should be replaced by an assertion that it keeps working",
-			window, byTier)
+	if byTier[2] == 0 {
+		t.Fatalf("a %d window produced %d tier-1 block(s) and no tier-2 block: the ladder "+
+			"does not advance on a small window, so tier-1 summaries accumulate without "+
+			"bound (tiers %v).", window, byTier[1], byTier)
 	}
-	t.Logf("window=%d: %d tier-1 blocks holding %d summary tokens (%.0f%% of the window), "+
-		"below the flat minPressureBenefit of %d — tier 2 is declined as not worth a turn",
-		window, byTier[1], summaryTokens, float64(summaryTokens)*100/window, minBen)
+	peak := 0
+	for _, n := range a.viewTokens {
+		peak = max(peak, n)
+	}
+	if peak > window {
+		t.Fatalf("the view peaked at %d tokens over the %d window while tiering; the "+
+			"ladder must not be reached by running past the limit (tiers %v, peak %d)",
+			peak, window, byTier, peak)
+	}
+	t.Logf("window=%d tiers=%v (%d summary tokens = %.0f%% of the window) peak=%d nudges=%d",
+		window, byTier, summaryTokens, float64(summaryTokens)*100/window, peak, a.nudgesSeen)
 }
 
 // Consolidation must actually pay: a tier-2 block has to be smaller than the
