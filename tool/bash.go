@@ -78,6 +78,14 @@ func bashPermissions(_ context.Context, input json.RawMessage, _ permission.Cont
 	return permission.AskUser("run shell command: " + in.Command)
 }
 
+// sandboxOf 容忍 nil ToolContext（部分宿主直接调用工具函数）。
+func sandboxOf(tc *ToolContext) Sandbox {
+	if tc == nil {
+		return nil
+	}
+	return tc.Sandbox
+}
+
 func runBash(ctx context.Context, input json.RawMessage, tc *ToolContext) (Result, error) {
 	var in struct {
 		Command         string `json:"command"`
@@ -177,7 +185,8 @@ func runBashSync(ctx context.Context, tc *ToolContext, command string, timeout t
 	defer cancel()
 
 	shell, flags := shellCmd()
-	cmd := exec.CommandContext(cctx, shell, append(flags, command)...)
+	execPath, execArgs := applySandbox(sandboxOf(tc), shell, append(flags, command))
+	cmd := exec.CommandContext(cctx, execPath, execArgs...)
 	if tc != nil {
 		cmd.Dir = tc.WorkingDir
 		cmd.Env = withEnv(tc.Env)

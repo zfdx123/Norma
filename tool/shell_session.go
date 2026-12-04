@@ -312,7 +312,8 @@ func (m *Manager) openSession(command, workDir string, env []string, rows, cols 
 		cols = sessDefCols
 	}
 	shell, flags := shellCmd()
-	cmd := exec.CommandContext(m.rootCtx, shell, append(flags, command)...)
+	execPath, execArgs := applySandbox(m.Sandbox(), shell, append(flags, command))
+	cmd := exec.CommandContext(m.rootCtx, execPath, execArgs...)
 	cmd.Dir = workDir
 	cmd.Env = withEnv(env)
 	ptmx, err := startPTY(cmd, rows, cols)

@@ -233,12 +233,37 @@ type Manager struct {
 	rootCtx    context.Context
 	rootCancel context.CancelFunc
 
+	// sandbox wraps every spawned shell invocation (see Sandbox). Nil keeps the
+	// legacy direct-shell behavior. Set via SetSandbox before spawning.
+	sandbox Sandbox
+
 	// interactive PTY shell sessions (see shell_session.go). Separate map + mutex
 	// from the file-based tasks above: sessions are persistent, stdin-driven, and
 	// keep an in-memory ring buffer rather than streaming to a file.
 	sessMu   sync.Mutex
 	sessions map[string]*ptySession
 	sessSeq  int
+}
+
+// SetSandbox installs the isolation boundary used for every spawned command.
+// Must be called before the session spawns work; nil restores direct execution.
+func (m *Manager) SetSandbox(sb Sandbox) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	m.sandbox = sb
+	m.mu.Unlock()
+}
+
+// Sandbox returns the current boundary (nil when direct execution is used).
+func (m *Manager) Sandbox() Sandbox {
+	if m == nil {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.sandbox
 }
 
 func baseTaskDir() string { return filepath.Join(os.TempDir(), "norma") }
@@ -356,7 +381,8 @@ func (m *Manager) Spawn(spec SpawnSpec) (*Task, error) {
 		kind = KindBash
 	}
 	shell, flags := shellCmd()
-	cmd := exec.CommandContext(m.rootCtx, shell, append(flags, spec.Command)...)
+	execPath, execArgs := applySandbox(m.sandbox, shell, append(flags, spec.Command))
+	cmd := exec.CommandContext(m.rootCtx, execPath, execArgs...)
 	cmd.Dir = spec.WorkingDir
 	cmd.Env = withEnv(spec.Env)
 	cmd.Stdout = f

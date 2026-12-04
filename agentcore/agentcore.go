@@ -184,6 +184,11 @@ type Options struct {
 	// those keys. Name one here to take it back.
 	BashEnv []string
 
+	// BashSandbox, when non-nil, wraps every Bash subprocess (foreground and
+	// background) with the host's isolation boundary — bwrap, nsjail, a one-shot
+	// container, or anything implementing tool.Sandbox. Nil keeps direct execution.
+	BashSandbox tool.Sandbox
+
 	// Transcript, when non-nil, persists the conversation to an append-only
 	// JSONL log so the session can be resumed (see Session.Resume). Subagents
 	// write their own sidechain files under the same store.
@@ -326,6 +331,9 @@ func NewSession(opts Options) *Session {
 	// memory budget) that kills the process group of a leaking command.
 	if !tool.BackgroundTasksDisabled() && !opts.DisableBackgroundTasks {
 		if mgr, err := tool.NewManager(s.sessionID); err == nil {
+			if opts.BashSandbox != nil {
+				mgr.SetSandbox(opts.BashSandbox)
+			}
 			s.tasks = mgr
 			tools = append(tools, tool.NewTaskOutput(), tool.NewTaskStop(), tool.NewTaskList(), tool.NewMonitor())
 		}
@@ -520,6 +528,7 @@ func (s *Session) Prompt(ctx context.Context, input string) iter.Seq2[harness.Ev
 		MaxToolOutputChars: s.opts.MaxToolOutputChars,
 		Tasks:              s.tasks,
 		BashEnv:            s.opts.BashEnv,
+		BashSandbox:        s.opts.BashSandbox,
 		PermissionMode:     s.opts.PermissionMode,
 		Allowed:            s.opts.AllowedTools,
 		Disallowed:         s.opts.DisallowedTools,

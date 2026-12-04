@@ -72,6 +72,12 @@ type QueryInput struct {
 	// see tool.ToolContext.Env.
 	BashEnv []string
 
+	// BashSandbox, when non-nil, wraps every Bash invocation (foreground and
+	// background) with the host's isolation boundary. Nil keeps direct execution.
+	// It is installed on the task manager at session start and copied into each
+	// ToolContext, so the two execution paths cannot diverge.
+	BashSandbox tool.Sandbox
+
 	// Permission policy.
 	PermissionMode     permission.Mode
 	PermissionModeFunc func() permission.Mode
