@@ -363,6 +363,51 @@ func (m *Manager) readLoop(s *ptySession) {
 	close(s.done)
 }
 
+// interactiveDoneLabel renders the reason waitComplete returned for a human.
+// The raw tokens (quiet/prompt/sentinel/timeout/exited) are machine words, and
+// the notice they end up in is read inside the conversation, so they are
+// translated here. An unknown reason keeps its token inside a Chinese frame
+// instead of leaking an English word or disappearing.
+func interactiveDoneLabel(by string) string {
+	switch by {
+	case "quiet":
+		return "输出静默"
+	case "prompt":
+		return "命中提示符"
+	case "sentinel":
+		return "命中标记"
+	case "timeout":
+		return "等待超时"
+	case "exited":
+		return "进程已退出"
+	case "":
+		return "已返回"
+	default:
+		return "原因未知（" + by + "）"
+	}
+}
+
+// dispatchNote is the task-notification text for a dispatch-mode session: the
+// completion reason in Chinese, the session id to continue with, and the tail
+// of the output.
+func dispatchNote(id, command, by, tail string) string {
+	return fmt.Sprintf("交互会话 %s（%s）%s。用 shell_read(session_id=%q) 继续，或 shell_close 结束。\n%s",
+		id, short(command), interactiveDoneLabel(by), id, tail)
+}
+
+// sessionNoteStatus decides the status of a dispatch completion notice. A
+// session that is still running finished its command by going quiet or hitting
+// the prompt, so it completed. One that exited completed only with exit 0; a
+// non-zero exit is a failure, which is the case the old dead `if` branch was
+// reaching for. Without an exit code there is nothing to call a failure on, so
+// it counts as completed.
+func sessionNoteStatus(running bool, exit *int) TaskStatus {
+	if running || exit == nil || *exit == 0 {
+		return TaskCompleted
+	}
+	return TaskFailed
+}
+
 // dispatchWaiter (dispatch mode) waits for the first completion signal and enqueues a
 // task-notification with the tail, so the model is woken between turns to review it.
 func (m *Manager) dispatchWaiter(s *ptySession, quiet, grace, timeout time.Duration) {
@@ -372,12 +417,8 @@ func (m *Manager) dispatchWaiter(s *ptySession, quiet, grace, timeout time.Durat
 		from = 0
 	}
 	tail, _, _ := s.readSince(from, 0, 4096, true)
-	status := TaskCompleted
-	if !s.running() {
-		status = TaskCompleted
-	}
-	m.enqueueSessNote(s, KindBash, status, fmt.Sprintf("交互会话 %s（%s）%s。用 shell_read(session_id=%q) 继续，或 shell_close 结束。\n%s",
-		s.id, short(s.command), by, s.id, tail))
+	m.enqueueSessNote(s, KindBash, sessionNoteStatus(s.running(), s.exit()),
+		dispatchNote(s.id, s.command, by, tail))
 }
 
 // enqueueSessNote queues a task-notification for a session so the model is woken
