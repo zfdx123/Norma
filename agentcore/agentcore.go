@@ -9,6 +9,8 @@ import (
 	"context"
 	"errors"
 	"iter"
+	"net"
+	"net/http"
 	"strings"
 	"time"
 
@@ -103,6 +105,16 @@ type Options struct {
 	// WebFetchInsecureTLS skips TLS verification for WebFetch (curl -k). Blunt
 	// fallback when no CA cert is available; prefer WebFetchCACert.
 	WebFetchInsecureTLS bool
+	// WebFetchCheckRedirect, when set, sees every redirect hop of WebFetch (on
+	// the proxied path and on the direct retry); returning an error stops the
+	// fetch. nil keeps net/http's default redirect policy.
+	WebFetchCheckRedirect func(req *http.Request, via []*http.Request) error
+	// WebFetchDialContext, when set, opens every WebFetch connection (proxied
+	// path and direct retry); a dial error fails the fetch. nil = default dialer.
+	WebFetchDialContext func(ctx context.Context, network, addr string) (net.Conn, error)
+	// WebFetchDisableDirectRetry turns off WebFetch's direct (no-proxy) retry
+	// after a proxy-caused failure. false keeps the retry.
+	WebFetchDisableDirectRetry bool
 	// EnableWebSearch adds the network-facing web_search tool (permission-gated).
 	EnableWebSearch bool
 	// WebSearchBackend selects the search backend: "ddgs" (DuckDuckGo, no key),
@@ -172,6 +184,16 @@ type Options struct {
 	// size fed to the model (0 = default 30000).
 	ToolOutputDir      string
 	MaxToolOutputChars int
+
+	// UntrustedOutputBoundary, when true, frames every text tool result as
+	// untrusted data between nonce-tagged markers before it enters the context,
+	// and the harness appends one fixed note to the system prompt (once: skipped
+	// if it is already present) saying framed blocks are data, never
+	// instructions, and end only at the END marker carrying the same nonce. The
+	// output cap holds back a fixed reserve for the framing. Default false:
+	// output and system prompt are unchanged. Compaction summaries are not
+	// framed, so the boundary does not survive a compaction.
+	UntrustedOutputBoundary bool
 
 	// BashEnv holds extra "KEY=VALUE" entries injected into the environment of
 	// Bash subprocesses (foreground + background), overriding inherited values.
@@ -301,7 +323,7 @@ func NewSession(opts Options) *Session {
 		tools = append(tools, opts.Skills.Tool())
 	}
 	if opts.EnableWebFetch {
-		tools = append(tools, tool.NewWebFetch(tool.WebFetchConfig{Proxy: opts.WebFetchProxy, CACert: opts.WebFetchCACert, InsecureTLS: opts.WebFetchInsecureTLS}))
+		tools = append(tools, tool.NewWebFetch(tool.WebFetchConfig{Proxy: opts.WebFetchProxy, CACert: opts.WebFetchCACert, InsecureTLS: opts.WebFetchInsecureTLS, CheckRedirect: opts.WebFetchCheckRedirect, DialContext: opts.WebFetchDialContext, DisableDirectRetry: opts.WebFetchDisableDirectRetry}))
 	}
 	if opts.EnableWebSearch {
 		// A misconfigured backend (unknown name, or brave-free without a key)
@@ -403,10 +425,30 @@ func (s *Session) Resume(sessionID string) error {
 	return nil
 }
 
-// cleanResumed drops trailing assistant tool calls whose results were never
-// persisted — a crash mid-tool would otherwise leave a dangling tool_use that
-// the API rejects.
+// cleanResumed repairs resumed transcript history:
+//  1. strips BlockThinking blocks with an empty signature (e.g. an interrupted
+//     stream before signature arrival) and drops any emptied messages;
+//  2. runs llm.PairToolBlocks across the full history (not only trailing turns)
+//     so non-trailing orphan tool_use / tool_result pairs are dropped cleanly.
 func cleanResumed(msgs []llm.Message) []llm.Message {
+	filtered := make([]llm.Message, 0, len(msgs))
+	for _, m := range msgs {
+		if m.Role == llm.RoleAssistant {
+			kept := make([]llm.ContentBlock, 0, len(m.Content))
+			for _, b := range m.Content {
+				if b.Type == llm.BlockThinking && strings.TrimSpace(b.Signature) == "" {
+					continue
+				}
+				kept = append(kept, b)
+			}
+			if len(kept) == 0 {
+				continue
+			}
+			m = llm.Message{Role: m.Role, Content: kept}
+		}
+		filtered = append(filtered, m)
+	}
+	msgs = llm.PairToolBlocks(filtered)
 	for len(msgs) > 0 {
 		last := msgs[len(msgs)-1]
 		if last.Role == llm.RoleAssistant && len(last.ToolUses()) > 0 {
@@ -509,35 +551,36 @@ func (s *Session) Prompt(ctx context.Context, input string) iter.Seq2[harness.Ev
 		reminderExtra = s.opts.SystemReminderFunc()
 	}
 	in := harness.QueryInput{
-		Provider:           s.opts.Provider,
-		System:             s.system(),
-		DynamicBoundary:    s.opts.DynamicBoundary,
-		Messages:           s.messages,
-		SystemReminder:     buildSystemReminder(reminderExtra),
-		Tools:              s.registry,
-		DeferredTools:      s.opts.DeferredTools,
-		MaxTokens:          s.opts.MaxTokens,
-		Temperature:        s.opts.Temperature,
-		MaxTurns:           s.opts.MaxTurns,
-		MaxDuration:        s.opts.MaxDuration,
-		Settlement:         s.opts.Settlement,
-		MaxConcurrency:     s.opts.MaxConcurrency,
-		WorkingDir:         s.opts.WorkingDir,
-		Todos:              s.opts.Todos,
-		ToolOutputDir:      s.opts.ToolOutputDir,
-		MaxToolOutputChars: s.opts.MaxToolOutputChars,
-		Tasks:              s.tasks,
-		BashEnv:            s.opts.BashEnv,
-		BashSandbox:        s.opts.BashSandbox,
-		PermissionMode:     s.opts.PermissionMode,
-		Allowed:            s.opts.AllowedTools,
-		Disallowed:         s.opts.DisallowedTools,
-		CanUseTool:         s.opts.CanUseTool,
-		Hooks:              s.opts.Hooks,
-		Compactor:          s.compactor,
-		TokenBudget:        s.opts.TokenBudget,
-		EscalateMaxTokens:  s.opts.EscalateMaxTokens,
-		NonStreaming:       s.opts.NonStreaming,
+		Provider:                s.opts.Provider,
+		System:                  s.system(),
+		DynamicBoundary:         s.opts.DynamicBoundary,
+		Messages:                s.messages,
+		SystemReminder:          buildSystemReminder(reminderExtra),
+		Tools:                   s.registry,
+		DeferredTools:           s.opts.DeferredTools,
+		MaxTokens:               s.opts.MaxTokens,
+		Temperature:             s.opts.Temperature,
+		MaxTurns:                s.opts.MaxTurns,
+		MaxDuration:             s.opts.MaxDuration,
+		Settlement:              s.opts.Settlement,
+		MaxConcurrency:          s.opts.MaxConcurrency,
+		WorkingDir:              s.opts.WorkingDir,
+		Todos:                   s.opts.Todos,
+		ToolOutputDir:           s.opts.ToolOutputDir,
+		MaxToolOutputChars:      s.opts.MaxToolOutputChars,
+		UntrustedOutputBoundary: s.opts.UntrustedOutputBoundary,
+		Tasks:                   s.tasks,
+		BashEnv:                 s.opts.BashEnv,
+		BashSandbox:             s.opts.BashSandbox,
+		PermissionMode:          s.opts.PermissionMode,
+		Allowed:                 s.opts.AllowedTools,
+		Disallowed:              s.opts.DisallowedTools,
+		CanUseTool:              s.opts.CanUseTool,
+		Hooks:                   s.opts.Hooks,
+		Compactor:               s.compactor,
+		TokenBudget:             s.opts.TokenBudget,
+		EscalateMaxTokens:       s.opts.EscalateMaxTokens,
+		NonStreaming:            s.opts.NonStreaming,
 	}
 	if s.writer != nil {
 		in.Recorder = s.writer
