@@ -429,6 +429,17 @@ func (m *Manager) enqueueSessNote(s *ptySession, kind TaskKind, status TaskStatu
 	m.mu.Unlock()
 }
 
+// monitorExitNote builds the final notification for a monitored session. The
+// status follows the exit code through sessionNoteStatus, so a monitored
+// program that crashed is reported as a failure instead of as a completion —
+// the same rule dispatch notices follow. The summary carries the exit code
+// either way, and fmtExit renders an unknown code as "?".
+func monitorExitNote(s *ptySession, tail string) (TaskStatus, string) {
+	exit := s.exit()
+	return sessionNoteStatus(false, exit),
+		fmt.Sprintf("监听会话 %s（%s）已结束(exit %s)。\n%s", s.id, short(s.command), fmtExit(exit), tail)
+}
+
 // monitorWaiter (monitor mode) keeps the session alive and watches its output for any
 // of the given patterns; each pattern fires a one-shot notification when first matched.
 // A session exit fires a final notification. The session is NOT killed on a match.
@@ -444,8 +455,8 @@ func (m *Manager) monitorWaiter(s *ptySession, pats []*regexp.Regexp) {
 				from = 0
 			}
 			tail, _, _ := s.readSince(from, 0, 4096, true)
-			m.enqueueSessNote(s, KindMonitor, TaskCompleted,
-				fmt.Sprintf("监听会话 %s（%s）已结束(exit %s)。\n%s", s.id, short(s.command), fmtExit(s.exit()), tail))
+			status, summary := monitorExitNote(s, tail)
+			m.enqueueSessNote(s, KindMonitor, status, summary)
 			return
 		case <-s.notifyCh:
 			tail := s.tailStr(8192)

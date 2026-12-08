@@ -1,6 +1,7 @@
 package tool
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -40,6 +41,37 @@ func TestDispatchNoteIsChinese(t *testing.T) {
 	for _, want := range []string{"sess-1", "python3 lab.py", "hello"} {
 		if !strings.Contains(note, want) {
 			t.Errorf("通知里缺少 %q: %q", want, note)
+		}
+	}
+}
+
+// 监听模式的会话结束通知与 dispatch 走同一套状态判定：崩溃退出必须标失败，
+// 不能像原来那样固定 completed。通知正文仍是中文并带上退出码。
+func TestMonitorExitNoteStatusFollowsExitCode(t *testing.T) {
+	zero, three := 0, 3
+	for _, tc := range []struct {
+		name string
+		exit *int
+		want TaskStatus
+	}{
+		{"exited 0", &zero, TaskCompleted},
+		{"exited 3", &three, TaskFailed},
+		{"exit unknown", nil, TaskCompleted},
+	} {
+		s := &ptySession{id: "mon-1", command: "tail -f app.log", exitCode: tc.exit}
+		status, summary := monitorExitNote(s, "tail\n")
+		if status != tc.want {
+			t.Errorf("%s: 状态 = %q，期望 %q", tc.name, status, tc.want)
+		}
+		if !strings.Contains(summary, "监听会话 mon-1") || !strings.Contains(summary, "已结束(exit") {
+			t.Errorf("%s: 通知格式变了: %q", tc.name, summary)
+		}
+		wantExit := "?"
+		if tc.exit != nil {
+			wantExit = strconv.Itoa(*tc.exit)
+		}
+		if !strings.Contains(summary, "exit "+wantExit) {
+			t.Errorf("%s: 通知没带退出码 %q: %q", tc.name, wantExit, summary)
 		}
 	}
 }
