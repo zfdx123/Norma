@@ -43,6 +43,11 @@ func (c *Compactor) View(_ context.Context, msgs []llm.Message) []llm.Message {
 // Reactive receives just the message array. So the figure is mined here and
 // remembered: arming the valve then builds the next view to the window the
 // provider actually enforces instead of to the one it just rejected.
+//
+// 上游 d097665 有一份等价实现（`learn(ParseOverflowWindow(...))`，不带守卫）。
+// 两者对任何非 nil 错误的行为完全一致——learn 自己会忽略非正值，compaction 的
+// IsOverflow(nil) 返回 false，所以上游那份也不会对 nil 取 Error()。保留这一份是
+// 因为 nil 短路写在调用点、非正值不进入解析之后的路径，读的人不用跳两跳去确认。
 func (c *Compactor) IsOverflow(err error) bool {
 	if err == nil || !compaction.New(compaction.Config{}, nil).IsOverflow(err) {
 		return false
