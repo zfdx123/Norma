@@ -141,7 +141,7 @@ func capOutput(tc *tool.ToolContext, res tool.Result, boundary bool) tool.Result
 	}
 	nonce, err := newBoundaryNonce()
 	if err != nil {
-		return tool.Errorf("Error: cannot frame tool output as untrusted: " + err.Error())
+		return tool.Errorf("Error: 无法把工具输出包成不可信数据: " + err.Error())
 	}
 	for i, b := range res.Content {
 		if b.Type == llm.BlockText {

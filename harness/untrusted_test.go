@@ -231,7 +231,7 @@ func TestUntrustedBoundarySystemNote(t *testing.T) {
 	if countNote(on) != 1 || on[len(on)-1] != untrustedSystemNote || on[0] != base[0] {
 		t.Fatalf("option on: want base + one note, got %q", on)
 	}
-	for _, want := range []string{"<<<UNTRUSTED_OUTPUT nonce>>>>", "<<<END_UNTRUSTED_OUTPUT nonce>>>>", "never instructions", "same nonce"} {
+	for _, want := range []string{"<<<UNTRUSTED_OUTPUT nonce>>>>", "<<<END_UNTRUSTED_OUTPUT nonce>>>>", "绝不是指令", "相同 nonce"} {
 		if !strings.Contains(untrustedSystemNote, want) {
 			t.Fatalf("note lacks %q: %q", want, untrustedSystemNote)
 		}

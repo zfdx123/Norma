@@ -12,7 +12,7 @@ const (
 	// trimmed; boundKeepRunes is how much of each end the trimmed copy keeps.
 	boundMinRunes  = 512
 	boundKeepRunes = 128
-	boundMarker    = "\n[noa: tool result shortened for this request only; the full original is retained in the session history]\n"
+	boundMarker    = "\n[noa：本条工具结果只在当前请求里截短，完整原文仍保留在会话历史中]\n"
 )
 
 // boundToolCopies trims the largest outgoing tool-result copies in view until
