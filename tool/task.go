@@ -695,11 +695,11 @@ func (m *Manager) notifFor(t *Task) Notification {
 	case t.reason == terminateMemory:
 		sum = fmt.Sprintf("Task %q 内存占用超过单条命令上限 %s，进程组已被终止。用 TaskOutput 或 Read 读取输出文件。", short(t.Command), humanBytes(memCapBytes()))
 	case t.Status == TaskCompleted:
-		sum = fmt.Sprintf("Task %q completed (exit %d). Use TaskOutput or Read to read the output file.", short(t.Command), t.ExitCode)
+		sum = fmt.Sprintf("Task %q 已完成 (exit %d)。用 TaskOutput 或 Read 读取输出文件。", short(t.Command), t.ExitCode)
 	case t.Status == TaskFailed:
-		sum = fmt.Sprintf("Task %q failed (exit %d). Use TaskOutput or Read to read the output file.", short(t.Command), t.ExitCode)
+		sum = fmt.Sprintf("Task %q 失败 (exit %d)。用 TaskOutput 或 Read 读取输出文件。", short(t.Command), t.ExitCode)
 	default:
-		sum = fmt.Sprintf("Task %q %s.", short(t.Command), t.Status)
+		sum = fmt.Sprintf("Task %q %s。", short(t.Command), t.Status)
 	}
 	return Notification{TaskID: t.ID, Kind: t.Kind, Status: t.Status, OutputPath: t.OutputPath, Summary: sum}
 }
