@@ -65,7 +65,7 @@ type ptySession struct {
 	lastOut  time.Time
 	exitedAt time.Time
 
-	readCur  int64 // tool-side read cursor (shell_read without since_cursor continues here)
+	readCur  int64         // tool-side read cursor (shell_read without since_cursor continues here)
 	notifyCh chan struct{} // pinged on new output
 	done     chan struct{} // closed when the process exits
 }
@@ -316,6 +316,11 @@ func (m *Manager) openSession(command, workDir string, env []string, rows, cols 
 	cmd := exec.CommandContext(m.rootCtx, execPath, execArgs...)
 	cmd.Dir = workDir
 	cmd.Env = withEnv(env)
+	// startPTY gives the shell its own session (Setsid), so it already leads the
+	// process group the terminal's Ctrl-C reaches and treeKill takes down; only
+	// context cancellation needs teaching to signal that group rather than the
+	// shell alone (exec's default Cancel).
+	cmd.Cancel = func() error { return cancelGroup(cmd) }
 	ptmx, err := startPTY(cmd, rows, cols)
 	if err != nil {
 		return nil, err
